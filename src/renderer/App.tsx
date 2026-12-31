@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { NetworkAdapter, NetworkMetric } from '../shared/types';
 import { formatSpeed } from '../main/network/trafficCapture';
 import SpeedChart from './components/SpeedChart';
@@ -26,7 +26,7 @@ const statusColor: Record<NetworkAdapter['status'], string> = {
 const ChartsTab: React.FC<{ adapters: NetworkAdapter[] }> = ({ adapters }) => {
   const [timeRange,     setTimeRange]     = useState<TimeRange>('1h');
   const [activeAdapter, setActiveAdapter] = useState<string>('');
-  const adapterNames = adapters.map((a) => a.name);
+  const adapterNames = useMemo(() => adapters.map((a) => a.name), [adapters]);
   const { chartData, loading, error, refresh } = useHistoricalMetrics(timeRange, activeAdapter);
   const rangeLabels: Record<TimeRange, string> = {
     '1h': 'Last 1 Hour', '6h': 'Last 6 Hours',

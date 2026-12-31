@@ -3,6 +3,7 @@ import { NetworkMetric } from '../../shared/types';
 import { captureTrafficMetrics } from './trafficCapture';
 import { insertMetricsBatch } from '../db/metricsRepository';
 import { trayManager } from '../tray/trayManager';
+import { getPrimaryAdapter } from './adapterDetector';
 
 const NETWORK_METRIC_CHANNEL = 'network-metric';
 
@@ -41,7 +42,7 @@ export class TrafficPoller {
       catch (dbErr) { console.error('[TrafficPoller] DB write error:', dbErr); }
 
       // Update tray tooltip with live speed
-      try { trayManager.updateTooltip(metrics); }
+      try { trayManager.updateTooltip(metrics, getPrimaryAdapter()?.name); }
       catch { /* tray may not be inited yet */ }
 
       this.broadcast(metrics);

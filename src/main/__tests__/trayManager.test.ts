@@ -31,6 +31,8 @@ jest.mock('electron', () => ({
     isMinimized = jest.fn().mockReturnValue(false);
     restore     = jest.fn();
     hide        = jest.fn();
+    getBounds   = jest.fn().mockReturnValue({ x: 0, y: 0, width: 800, height: 600 });
+    setPosition = jest.fn();
   },
   Menu:       { buildFromTemplate: jest.fn().mockReturnValue({}) },
   MenuItem:   class {},
@@ -41,7 +43,15 @@ jest.mock('electron', () => ({
     on             = jest.fn();
     destroy        = jest.fn();
   },
-  nativeImage: { createEmpty: () => ({}) },
+  nativeImage: {
+    createEmpty: () => ({ isEmpty: () => true }),
+    createFromDataURL: jest.fn().mockReturnValue({ isEmpty: () => false }),
+  },
+  screen: {
+    getDisplayNearestPoint: jest.fn().mockReturnValue({
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    }),
+  },
 }));
 
 // ── Import AFTER mock is registered ──────────────────────────────────────
@@ -165,5 +175,70 @@ describe('TrayManager.destroy', () => {
   it('is safe to call before init', () => {
     const mgr = new TrayManager();
     expect(() => mgr.destroy()).not.toThrow();
+  });
+});
+
+// ── Issue #29: toggle, positioning, tooltip adapter, icon ────────────────
+describe('TrayManager #29 fixes', () => {
+  it('uses a real embedded icon, not the empty placeholder', () => {
+    const mgr = new TrayManager();
+    mgr.init(makeFakeWindow());
+    expect(electronMock().nativeImage.createFromDataURL).toHaveBeenCalledWith(
+      expect.stringMatching(/^data:image\/png;base64,/),
+    );
+  });
+
+  it('toggleWindow hides a visible window', () => {
+    const mgr = new TrayManager();
+    const win = makeFakeWindow();
+    win.isVisible = jest.fn().mockReturnValue(true);
+    win.isMinimized = jest.fn().mockReturnValue(false);
+    mgr.init(win);
+    mgr.toggleWindow();
+    expect(win.hide).toHaveBeenCalled();
+    expect(win.show).not.toHaveBeenCalled();
+  });
+
+  it('toggleWindow shows a hidden window near the tray, clamped to work area', () => {
+    const mgr = new TrayManager();
+    const win = makeFakeWindow();
+    win.isVisible = jest.fn().mockReturnValue(false);
+    mgr.init(win);
+    // Tray at bottom-right of a 1920x1040 work area; 800x600 window.
+    mgr.toggleWindow({ x: 1880, y: 1040, width: 24, height: 24 });
+    expect(win.show).toHaveBeenCalled();
+    expect(win.focus).toHaveBeenCalled();
+    // x right-aligned to tray edge: (1880+24)-800=1104 (inside 1920 work
+    // area); y above tray: 1040-600=440
+    expect(win.setPosition).toHaveBeenCalledWith(1104, 440);
+  });
+
+  it('tooltip uses the primary adapter when provided, not metrics[0]', () => {
+    const mgr = new TrayManager();
+    mgr.init(makeFakeWindow());
+    mgr.updateTooltip(
+      [
+        makeMetric({ adapterName: 'wlan0', speedUp: 1024, speedDown: 2048 }),
+        makeMetric({ adapterName: 'eth0', speedUp: 2_097_152, speedDown: 5_242_880 }),
+      ],
+      'eth0',
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tray = (mgr as any).tray;
+    const tip = tray.setToolTip.mock.calls.at(-1)[0] as string;
+    expect(tip).toContain('eth0');
+    expect(tip).not.toContain('wlan0');
+  });
+
+  it('tooltip falls back to the busiest adapter without a primary', () => {
+    const mgr = new TrayManager();
+    mgr.init(makeFakeWindow());
+    mgr.updateTooltip([
+      makeMetric({ adapterName: 'idle0', speedUp: 0, speedDown: 0 }),
+      makeMetric({ adapterName: 'busy0', speedUp: 1_048_576, speedDown: 1_048_576 }),
+    ]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tray = (mgr as any).tray;
+    expect(tray.setToolTip.mock.calls.at(-1)[0]).toContain('busy0');
   });
 });

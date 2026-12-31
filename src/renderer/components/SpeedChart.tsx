@@ -40,11 +40,17 @@ function formatSpeedFull(bytes: number): string {
   return `${bytes.toFixed(0)} B/s`;
 }
 
-const CustomTooltip: React.FC<{
+interface CustomTooltipProps {
   active?:  boolean;
   payload?: Array<{ name: string; value: number; color: string }>;
   label?:   number;
-}> = ({ active, payload, label }) => {
+}
+
+const CustomTooltip = React.memo(function CustomTooltip({
+  active,
+  payload,
+  label,
+}: CustomTooltipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="chart-tooltip">
@@ -56,9 +62,26 @@ const CustomTooltip: React.FC<{
       ))}
     </div>
   );
-};
+});
 
-const SpeedChart: React.FC<SpeedChartProps> = ({ data, adapterName, rangeLabel }) => {
+// Stable module-level objects so Recharts props don't change identity
+// on every render (#31).
+const CHART_MARGIN = { top: 8, right: 24, bottom: 8, left: 16 };
+const X_DOMAIN: [string, string] = ['dataMin', 'dataMax'];
+const LEGEND_WRAPPER_STYLE = { fontSize: 12, paddingTop: 8 };
+const legendFormatter = (val: string): string =>
+  val === 'speedUp' ? '↑ Upload' : '↓ Download';
+
+/**
+ * Memoised (#31): App re-renders every live-metric tick (~1s), but chart
+ * data only changes on historical fetch — skip re-rendering Recharts
+ * unless data/adapterName/rangeLabel actually change.
+ */
+const SpeedChart = React.memo(function SpeedChart({
+  data,
+  adapterName,
+  rangeLabel,
+}: SpeedChartProps) {
   if (data.length === 0) {
     return (
       <div className="chart-empty">
@@ -76,12 +99,12 @@ const SpeedChart: React.FC<SpeedChartProps> = ({ data, adapterName, rangeLabel }
         <span className="chart-range-label">{rangeLabel}</span>
       </div>
       <ResponsiveContainer width="100%" height={260}>
-        <LineChart data={data} margin={{ top: 8, right: 24, bottom: 8, left: 16 }}>
+        <LineChart data={data} margin={CHART_MARGIN}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="timestamp"
             type="number"
-            domain={['dataMin', 'dataMax']}
+            domain={X_DOMAIN}
             tickFormatter={formatTime}
             tick={{ fill: 'var(--text-secondary)', fontSize: 11 }}
             tickLine={false}
@@ -97,8 +120,8 @@ const SpeedChart: React.FC<SpeedChartProps> = ({ data, adapterName, rangeLabel }
           />
           <Tooltip content={<CustomTooltip />} />
           <Legend
-            formatter={(val) => val === 'speedUp' ? '↑ Upload' : '↓ Download'}
-            wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
+            formatter={legendFormatter}
+            wrapperStyle={LEGEND_WRAPPER_STYLE}
           />
           <Line
             type="monotone"
@@ -122,6 +145,6 @@ const SpeedChart: React.FC<SpeedChartProps> = ({ data, adapterName, rangeLabel }
       </ResponsiveContainer>
     </div>
   );
-};
+});
 
 export default SpeedChart;

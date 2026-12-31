@@ -25,6 +25,8 @@ class BrowserWindowMock {
   focus       = jest.fn();
   restore     = jest.fn();
   isMinimized = jest.fn().mockReturnValue(false);
+  getBounds   = jest.fn().mockReturnValue({ x: 0, y: 0, width: 1280, height: 800 });
+  setPosition = jest.fn();
   isVisible   = jest.fn().mockReturnValue(true);
   isDestroyed = mockIsDestroyed;
   webContents = {
@@ -92,11 +94,21 @@ const electron = {
     setContextMenu: jest.fn(),
     on:             jest.fn(),
     destroy:        jest.fn(),
+    getBounds:      jest.fn().mockReturnValue({ x: 1800, y: 1040, width: 24, height: 24 }),
   })),
+  screen: {
+    getDisplayNearestPoint: jest.fn().mockReturnValue({
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    }),
+    getPrimaryDisplay: jest.fn().mockReturnValue({
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    }),
+  },
   nativeImage: {
-    createEmpty:       jest.fn().mockReturnValue({}),
-    createFromPath:    jest.fn().mockReturnValue({}),
-    createFromBuffer:  jest.fn().mockReturnValue({}),
+    createEmpty:       jest.fn().mockReturnValue({ isEmpty: () => true }),
+    createFromPath:    jest.fn().mockReturnValue({ isEmpty: () => false }),
+    createFromBuffer:  jest.fn().mockReturnValue({ isEmpty: () => false }),
+    createFromDataURL: jest.fn().mockReturnValue({ isEmpty: () => false }),
   },
   Notification: class MockNotification {
     static isSupported = jest.fn().mockReturnValue(true);

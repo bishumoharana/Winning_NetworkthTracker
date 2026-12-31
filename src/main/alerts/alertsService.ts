@@ -8,6 +8,7 @@
 import { Notification } from 'electron';
 import { getDb } from '../db/database';
 import { NetworkMetric } from '../../shared/types';
+import type { NetworkChangeEvent } from '../network/networkMonitor';
 
 export interface AlertConfig {
   enabled:               boolean;
@@ -27,7 +28,36 @@ const DEFAULT_CONFIG: AlertConfig = {
  * regardless of what `now` value is passed (including small values in tests).
  */
 const cooldowns = new Map<string, number>();
+// Threshold alerts keep a 60s per-adapter cooldown: a 3s repeat while speed
+// stays below threshold would spam. The 3s debounce from #30 is applied to
+// network-change notifications below, where bursts are the real problem.
 const COOLDOWN_MS = 60_000; // 60 seconds
+
+/** Debounce window for grouping network-change notifications (#30). */
+export const NETWORK_CHANGE_DEBOUNCE_MS = 3_000;
+
+// ---------------------------------------------------------------------------
+// Notification click handling (#30)
+// ---------------------------------------------------------------------------
+
+let notificationClickHandler: (() => void) | null = null;
+
+/**
+ * Register what happens when any notification we fire is clicked
+ * (main.ts wires this to showing/focusing the main window).
+ */
+export function setNotificationClickHandler(handler: (() => void) | null): void {
+  notificationClickHandler = handler;
+}
+
+function showNotification(title: string, body: string): void {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title, body, silent: false });
+  if (notificationClickHandler) {
+    notification.on('click', () => notificationClickHandler?.());
+  }
+  notification.show();
+}
 
 // ---------------------------------------------------------------------------
 // Config persistence
@@ -141,17 +171,69 @@ function formatBps(bps: number): string {
 }
 
 function fireNotification(alert: AlertFired): void {
-  if (!Notification.isSupported()) return;
   const direction = alert.type === 'download' ? '↓ Download' : '↑ Upload';
-  new Notification({
-    title: `⚠️ Network Speed Alert — ${alert.adapterName}`,
-    body:  `${direction} speed dropped to ${formatBps(alert.actual)} ` +
-           `(threshold: ${formatBps(alert.threshold)})`,
-    silent: false,
-  }).show();
+  showNotification(
+    `⚠️ Network Speed Alert — ${alert.adapterName}`,
+    `${direction} speed dropped to ${formatBps(alert.actual)} ` +
+      `(threshold: ${formatBps(alert.threshold)})`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Network-change notifications (#30)
+// ---------------------------------------------------------------------------
+
+let pendingChangeEvents: NetworkChangeEvent[] = [];
+let pendingChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function describeChangeEvent(event: NetworkChangeEvent): string {
+  switch (event.type) {
+    case 'adapter-added':    return `${event.adapter.name} connected`;
+    case 'adapter-removed':  return `${event.adapter.name} disconnected`;
+    case 'status-changed':   return `${event.adapter.name} is now ${event.adapter.status}`;
+    case 'primary-changed':  return `Primary adapter is now ${event.adapter.name}`;
+  }
+}
+
+/**
+ * Queue network-change events for a single grouped notification, debounced
+ * by NETWORK_CHANGE_DEBOUNCE_MS so a burst (e.g. Wi-Fi drop + primary
+ * switch) produces one notification, not several (#30).
+ * No-op when alerts are disabled in config.
+ */
+export function notifyNetworkChange(
+  events: NetworkChangeEvent[],
+  config: AlertConfig,
+): void {
+  if (!config.enabled || events.length === 0) return;
+  pendingChangeEvents.push(...events);
+  if (pendingChangeTimer) clearTimeout(pendingChangeTimer);
+  pendingChangeTimer = setTimeout(flushPendingNetworkNotifications, NETWORK_CHANGE_DEBOUNCE_MS);
+}
+
+/** Fire the grouped network-change notification now. Exported for tests. */
+export function flushPendingNetworkNotifications(): void {
+  if (pendingChangeTimer) {
+    clearTimeout(pendingChangeTimer);
+    pendingChangeTimer = null;
+  }
+  if (pendingChangeEvents.length === 0) return;
+  const events = pendingChangeEvents;
+  pendingChangeEvents = [];
+  // De-duplicate identical descriptions within the burst.
+  const lines = [...new Set(events.map(describeChangeEvent))];
+  showNotification(
+    lines.length === 1 ? '🌐 Network Change' : `🌐 Network Changes (${lines.length})`,
+    lines.join('\n'),
+  );
 }
 
 /** Reset cooldowns — FOR TESTING ONLY. */
 export function _resetCooldowns(): void {
   cooldowns.clear();
+  pendingChangeEvents = [];
+  if (pendingChangeTimer) {
+    clearTimeout(pendingChangeTimer);
+    pendingChangeTimer = null;
+  }
 }

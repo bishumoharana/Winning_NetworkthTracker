@@ -20,6 +20,18 @@ export class NetworkMonitor {
   private lastSnapshot: NetworkSnapshot = new Map();
   private primaryAdapterName: string | null = null;
   private _isRunning = false;
+  private changeListeners: Array<(events: NetworkChangeEvent[]) => void> = [];
+
+  /**
+   * Subscribe to network-change events in the main process (#30, used for
+   * notifications). Returns an unsubscribe function.
+   */
+  onChange(listener: (events: NetworkChangeEvent[]) => void): () => void {
+    this.changeListeners.push(listener);
+    return () => {
+      this.changeListeners = this.changeListeners.filter((l) => l !== listener);
+    };
+  }
 
   constructor(intervalMs = 1000) {
     this.intervalMs = intervalMs;
@@ -77,6 +89,9 @@ export class NetworkMonitor {
     if (events.length > 0) {
       this.lastSnapshot = currentSnapshot;
       this.broadcastEvents(events);
+      for (const listener of this.changeListeners) {
+        try { listener(events); } catch { /* listener errors must not break polling */ }
+      }
     }
 
     return events;
@@ -141,6 +156,10 @@ export class NetworkMonitor {
   /**
    * Expose current snapshot (for testing / IPC queries).
    */
+  get primaryAdapter(): string | null {
+    return this.primaryAdapterName;
+  }
+
   getCurrentAdapters(): NetworkAdapter[] {
     return Array.from(this.lastSnapshot.values());
   }
