@@ -158,3 +158,29 @@ describe('NetworkChangeEvent types', () => {
     expect(types).toHaveLength(4);
   });
 });
+
+// ── Issue #30: onChange listeners ────────────────────────────────────────
+describe('NetworkMonitor.onChange (#30)', () => {
+  it('notifies listeners on poll events and honours unsubscribe', () => {
+    const monitor = new NetworkMonitor(500);
+    const listener = jest.fn();
+    const unsubscribe = monitor.onChange(listener);
+    // Seed a snapshot that differs from the real adapters so poll() diffs.
+    monitor.setSnapshot([makeAdapter('definitely-not-a-real-adapter-xyz')]);
+    const events = monitor.poll();
+    expect(events.length).toBeGreaterThan(0);
+    expect(listener).toHaveBeenCalledWith(events);
+
+    unsubscribe();
+    monitor.setSnapshot([makeAdapter('definitely-not-a-real-adapter-xyz')]);
+    monitor.poll();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('a throwing listener does not break polling', () => {
+    const monitor = new NetworkMonitor(500);
+    monitor.onChange(() => { throw new Error('boom'); });
+    monitor.setSnapshot([makeAdapter('definitely-not-a-real-adapter-xyz')]);
+    expect(() => monitor.poll()).not.toThrow();
+  });
+});

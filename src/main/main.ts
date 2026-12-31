@@ -10,6 +10,7 @@ import { registerUpdaterHandlers } from './ipc/updaterHandlers';
 import { initAutoUpdater, checkForUpdatesThrottled } from './updater/updaterService';
 import { logAdapters } from './network/adapterDetector';
 import { trayManager } from './tray/trayManager';
+import { setNotificationClickHandler } from './alerts/alertsService';
 
 let mainWindow: BrowserWindow | null = null;
 let forceQuit = false;
@@ -41,6 +42,8 @@ function createWindow(): void {
     mainWindow?.show();
     startMonitoring();
     trayManager.init(mainWindow!);
+    // Clicking any alert / network-change notification focuses the app (#30).
+    setNotificationClickHandler(() => trayManager.showWindow());
     initAutoUpdater(mainWindow!);
     // Check for updates 5s after launch (non-blocking)
     setTimeout(() => checkForUpdatesThrottled(), 5_000);

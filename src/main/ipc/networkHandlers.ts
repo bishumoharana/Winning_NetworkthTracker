@@ -13,7 +13,7 @@ import {
   getMetricsSummary,
 } from '../db/metricsRepository';
 import { queryAggregated } from '../db/aggregatedRepository';
-import { getAlertConfig, saveAlertConfig, evaluateMetrics } from '../alerts/alertsService';
+import { getAlertConfig, saveAlertConfig, evaluateMetrics, notifyNetworkChange } from '../alerts/alertsService';
 
 export function registerNetworkHandlers(): void {
   // Adapter queries
@@ -52,7 +52,22 @@ export function registerNetworkHandlers(): void {
   ipcMain.handle('save-alert-config', (_e, config) => { saveAlertConfig(config); return { ok: true }; });
 }
 
+let changeNotificationsWired = false;
+
 export function startMonitoring(): void {
+  // Wire network-change events to (debounced, grouped) notifications (#30).
+  // Guarded so repeated startMonitoring() calls don't double-notify.
+  if (!changeNotificationsWired) {
+    changeNotificationsWired = true;
+    networkMonitor.onChange((events) => {
+      try {
+        notifyNetworkChange(events, getAlertConfig());
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('[Alerts] network-change notification error:', err);
+      }
+    });
+  }
   networkMonitor.start();
   trafficPoller.start();
   aggregationScheduler.start();

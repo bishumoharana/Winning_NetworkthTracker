@@ -25,6 +25,9 @@ import {
   getAlertConfig,
   saveAlertConfig,
   evaluateMetrics,
+  notifyNetworkChange,
+  flushPendingNetworkNotifications,
+  setNotificationClickHandler,
   _resetCooldowns,
   AlertConfig,
 } from '../alerts/alertsService';
@@ -40,14 +43,19 @@ import { NetworkMetric } from '../../shared/types';
 jest.mock('electron', () => {
   // Inline jest.fn() — no outer variable references (hoisting safety).
   const showSpy = jest.fn();
+  const onSpy = jest.fn();
   class MockNotification {
     static isSupported(): boolean { return true; }
+    static instances: Array<{ title: string; body: string }> = [];
     show(): void { /* replaced below */ }
-    on(_e: string, _fn: unknown): void { /* no-op */ }
-    constructor(_opts: unknown) {}
+    on(_e: string, _fn: unknown): void { /* replaced below */ }
+    constructor(opts: { title: string; body: string }) {
+      MockNotification.instances.push(opts);
+    }
   }
-  // Attach the shared spy to the prototype so all instances share it.
+  // Attach shared spies to the prototype so all instances share them.
   MockNotification.prototype.show = showSpy;
+  MockNotification.prototype.on = onSpy;
   return { Notification: MockNotification };
 });
 
@@ -65,7 +73,9 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(DEFAULT_CONFIG)) stmt.run(k, v);
   _setDbForTest(mem);
   _resetCooldowns();
+  setNotificationClickHandler(null);
   jest.clearAllMocks();
+  electronMock().Notification.instances.length = 0;
 });
 
 function makeMetric(overrides: Partial<NetworkMetric> = {}): NetworkMetric {
@@ -204,5 +214,69 @@ describe('evaluateMetrics — multi-adapter batch', () => {
     const fired = evaluateMetrics(metrics, ENABLED_CONFIG);
     expect(fired).toHaveLength(2);
     expect(fired.map(f => f.adapterName).sort()).toEqual(['eth0', 'wlan0']);
+  });
+});
+
+// ── Issue #30: click handler + network-change notifications ──────────────
+describe('notification click handler (#30)', () => {
+  it('attaches the registered click handler to threshold notifications', () => {
+    const handler = jest.fn();
+    setNotificationClickHandler(handler);
+    evaluateMetrics([makeMetric({ speedDown: 0 })], ENABLED_CONFIG, 1000);
+    const onMock = electronMock().Notification.prototype.on as jest.Mock;
+    expect(onMock).toHaveBeenCalledWith('click', expect.any(Function));
+    // Simulate the OS click.
+    onMock.mock.calls.at(-1)[1]();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('notifyNetworkChange (#30)', () => {
+  const adapter = {
+    name: 'eth0', mac: 'aa:bb:cc:00:00:01',
+    type: 'ethernet' as const, status: 'active' as const,
+  };
+
+  it('does nothing when alerts are disabled', () => {
+    notifyNetworkChange(
+      [{ type: 'adapter-added', adapter }],
+      { ...ENABLED_CONFIG, enabled: false },
+    );
+    flushPendingNetworkNotifications();
+    expect(getShowMock()).not.toHaveBeenCalled();
+  });
+
+  it('groups a burst into one debounced notification', () => {
+    jest.useFakeTimers();
+    try {
+      notifyNetworkChange([{ type: 'adapter-removed', adapter }], ENABLED_CONFIG);
+      notifyNetworkChange(
+        [{ type: 'primary-changed', adapter: { ...adapter, name: 'wlan0' } }],
+        ENABLED_CONFIG,
+      );
+      expect(getShowMock()).not.toHaveBeenCalled(); // still debouncing
+      jest.advanceTimersByTime(3_000);
+      expect(getShowMock()).toHaveBeenCalledTimes(1);
+      const note = electronMock().Notification.instances.at(-1);
+      expect(note.title).toContain('Network Changes (2)');
+      expect(note.body).toContain('eth0 disconnected');
+      expect(note.body).toContain('Primary adapter is now wlan0');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('de-duplicates identical events within a burst', () => {
+    notifyNetworkChange(
+      [
+        { type: 'adapter-added', adapter },
+        { type: 'adapter-added', adapter },
+      ],
+      ENABLED_CONFIG,
+    );
+    flushPendingNetworkNotifications();
+    const note = electronMock().Notification.instances.at(-1);
+    expect(note.title).toBe('🌐 Network Change');
+    expect(note.body).toBe('eth0 connected');
   });
 });
